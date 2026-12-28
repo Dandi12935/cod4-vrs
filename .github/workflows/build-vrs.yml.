@@ -1,0 +1,84 @@
+name: Build CoD4 VRS APK
+on: workflow_dispatch
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      MW2_LTO: "OFF"
+      MW2_VERSION_NAME: "0.1.17"
+      MW2_VERSION_CODE: "117"
+    steps:
+      - name: Ambil patch dari repo ini
+        uses: actions/checkout@v6
+        with:
+          path: mine
+
+      - name: Ambil source resmi v0.1.17
+        uses: actions/checkout@v6
+        with:
+          repository: yassinsolim/cod4-recomp
+          ref: v0.1.17
+          path: src
+
+      - name: Pasang patch VRS
+        working-directory: src
+        run: git apply --verbose --whitespace=nowarn ../mine/cod4-vrs.patch
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Pasang NDK dan CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "ndk;28.2.13676358" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Ambil dependensi
+        working-directory: src
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ninja-build bison flex glslang-tools > /dev/null
+          python3 -m pip install --quiet meson==1.12.1 mako pyyaml packaging
+          REQUIRE_TURNIP_API29=1 bash android/fetch_deps.sh
+
+      - name: Siapkan kunci tanda tangan
+        env:
+          KEY_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEY_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            printf '%s' "$KEY_B64" | base64 -d > "$RUNNER_TEMP/key.jks"
+            PASS="$KEY_PASS"
+          else
+            echo "::warning::Memakai kunci sementara. APK dari run berikutnya tidak bisa menimpa APK ini."
+            PASS="$(openssl rand -hex 16)"
+            echo "::add-mask::$PASS"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/key.jks" -alias cod4 -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$PASS" -keypass "$PASS" -dname "CN=CoD4 VRS"
+          fi
+          {
+            echo "MW2_KEYSTORE=$RUNNER_TEMP/key.jks"
+            echo "MW2_KEYSTORE_PASSWORD=$PASS"
+            echo "MW2_KEY_ALIAS=cod4"
+            echo "MW2_KEY_PASSWORD=$PASS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK
+        working-directory: src/android
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon :app:assembleCod4Tu0Release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cod4-vrs-apk
+          path: src/android/app/build/outputs/apk/cod4Tu0/release/*.apk
+          if-no-files-found: error
