@@ -1,224 +1,251 @@
 diff -ruN a/android/app/src/main/java/com/mw2/recomp/GameActivity.kt b/android/app/src/main/java/com/mw2/recomp/GameActivity.kt
 --- a/android/app/src/main/java/com/mw2/recomp/GameActivity.kt	2026-12-28 20:29:23.924385824 +0000
-+++ b/android/app/src/main/java/com/mw2/recomp/GameActivity.kt	2026-12-28 20:29:23.953082049 +0000
++++ b/android/app/src/main/java/com/mw2/recomp/GameActivity.kt	2026-12-29 01:22:00.984903540 +0000
 @@ -1410,6 +1410,7 @@
          }
          NativeBridge.nativeSetOption("MW2_NO_AUDIO", if (prefs.audioEnabled) "" else "1")
          NativeBridge.nativeSetOption("MW2_NO_MSAA", if (prefs.multisampling) "" else "1")
-+        NativeBridge.nativeSetOption("MW2_VRS", if (prefs.variableRateShading) "1" else "")
++        NativeBridge.nativeSetOption("MW2_VRS", listOf("", "2x1", "2x2")[prefs.variableRateShading])
          // Best looking draws at twice the size in a title measured to hold
          // it, which is settled now; what the run starts with is kept for
          // the measuring (measureBestLooking).
-@@ -1826,6 +1827,9 @@
+@@ -1826,6 +1827,10 @@
          rows.add(GameMenu.Choice(
              getString(R.string.msaa), onOff(), if (prefs.multisampling) 1 else 0, afterRestart = true,
          ) { prefs.multisampling = it == 1 })
 +        rows.add(GameMenu.Choice(
-+            getString(R.string.vrs), onOff(), if (prefs.variableRateShading) 1 else 0, afterRestart = true,
-+        ) { prefs.variableRateShading = it == 1 })
++            getString(R.string.vrs), listOf(getString(R.string.state_off), "2x1", "2x2"),
++            prefs.variableRateShading, afterRestart = true,
++        ) { prefs.variableRateShading = it })
  
          val line = if (preset == GraphicsPresets.LOWEST) getString(R.string.preset_lowest_line)
          else resources.getStringArray(R.array.preset_lines)[preset]
 diff -ruN a/android/app/src/main/java/com/mw2/recomp/Prefs.kt b/android/app/src/main/java/com/mw2/recomp/Prefs.kt
 --- a/android/app/src/main/java/com/mw2/recomp/Prefs.kt	2026-12-28 20:29:23.924774866 +0000
-+++ b/android/app/src/main/java/com/mw2/recomp/Prefs.kt	2026-12-28 20:29:23.953447624 +0000
++++ b/android/app/src/main/java/com/mw2/recomp/Prefs.kt	2026-12-29 01:22:00.985254921 +0000
 @@ -149,6 +149,11 @@
          get() = store.getBoolean(KEY_MSAA, false)
          set(value) = store.edit().putBoolean(KEY_MSAA, value).apply()
  
-+    /** Variable rate shading, 2x2 (MW2_VRS). Off by default. */
-+    var variableRateShading: Boolean
-+        get() = store.getBoolean("vrs", false)
-+        set(value) = store.edit().putBoolean("vrs", value).apply()
++    /** Variable rate shading (MW2_VRS): 0 off, 1 2x1, 2 2x2. */
++    var variableRateShading: Int
++        get() = store.getInt("vrs_rate", 0).coerceIn(0, 2)
++        set(value) = store.edit().putInt("vrs_rate", value).apply()
 +
      /**
       * The scheduler's utilization clamp on the game thread (uClamp,
       * MW2_UCLAMP). Off by default, and shown only on an Adreno 6xx gen1, the
 diff -ruN a/android/app/src/main/java/com/mw2/recomp/SettingsActivity.kt b/android/app/src/main/java/com/mw2/recomp/SettingsActivity.kt
 --- a/android/app/src/main/java/com/mw2/recomp/SettingsActivity.kt	2026-12-28 20:29:23.924839319 +0000
-+++ b/android/app/src/main/java/com/mw2/recomp/SettingsActivity.kt	2026-12-28 20:29:23.953511760 +0000
-@@ -158,6 +158,7 @@
++++ b/android/app/src/main/java/com/mw2/recomp/SettingsActivity.kt	2026-12-29 01:22:00.985316603 +0000
+@@ -119,7 +119,7 @@
+         setContentView(R.layout.activity_settings)
+         prefs = Prefs(this)
+         colorValues(
+-            R.id.resolution_label, R.id.render_scale_label, R.id.detail_label, R.id.fps_limit_label,
++            R.id.resolution_label, R.id.render_scale_label, R.id.detail_label, R.id.fps_limit_label, R.id.vrs_label,
+             R.id.sun_shadows_label, R.id.small_gpu_label, R.id.picture_shape_label, R.id.scene_label, R.id.driver_label, R.id.fov_label, R.id.texture_label,
+             R.id.touch_look_label, R.id.touch_look_vertical_label, R.id.touch_look_aiming_label, R.id.gyro_label,
+             R.id.gyro_sensitivity_label, R.id.bot_count_label, R.id.bot_skill_label,
+@@ -158,6 +158,19 @@
          showGraphics()
  
          switch(R.id.msaa, prefs.multisampling) { prefs.multisampling = it }
-+        switch(R.id.vrs, prefs.variableRateShading) { prefs.variableRateShading = it }
++        val vrsLabel: TextView = findViewById(R.id.vrs_label)
++        fun vrsText(value: Int) = getString(R.string.vrs) + ": " +
++            listOf(getString(R.string.state_off), "2x1", "2x2")[value]
++        val vrs: SeekBar = findViewById(R.id.vrs)
++        vrs.max = 2
++        vrs.progress = prefs.variableRateShading
++        vrsLabel.text = vrsText(vrs.progress)
++        vrs.setOnSeekBarChangeListener(object : Simple() {
++            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
++                vrsLabel.text = vrsText(value)
++                if (fromUser) prefs.variableRateShading = value
++            }
++        })
          // uClamp: the scheduler's utilization clamp on the game thread.
          // Shown only on an Adreno 6xx gen1, the class it is meant for and
          // whose kernel the player's custom build has it in; elsewhere the
 diff -ruN a/android/app/src/main/res/layout/activity_settings.xml b/android/app/src/main/res/layout/activity_settings.xml
 --- a/android/app/src/main/res/layout/activity_settings.xml	2026-12-28 20:29:23.925169829 +0000
-+++ b/android/app/src/main/res/layout/activity_settings.xml	2026-12-28 20:29:23.953932591 +0000
-@@ -220,6 +220,13 @@
++++ b/android/app/src/main/res/layout/activity_settings.xml	2026-12-29 01:22:00.986440079 +0000
+@@ -220,6 +220,18 @@
                      android:layout_height="wrap_content"
                      android:text="@string/msaa" />
  
-+                <androidx.appcompat.widget.SwitchCompat
-+                    android:id="@+id/vrs"
-+                    style="@style/SettingSwitch"
++                <TextView
++                    android:id="@+id/vrs_label"
++                    style="@style/SettingLabel"
 +                    android:layout_width="match_parent"
-+                    android:layout_height="wrap_content"
-+                    android:text="@string/vrs" />
++                    android:layout_height="wrap_content" />
++
++                <SeekBar
++                    android:id="@+id/vrs"
++                    style="@style/SettingSeek"
++                    android:layout_width="match_parent"
++                    android:layout_height="wrap_content" />
 +
                  <!-- uClamp: the scheduler's utilization clamp on the game thread,
                       shown only on an Adreno 6xx gen1 (SettingsActivity). -->
                  <LinearLayout
 diff -ruN a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
 --- a/android/app/src/main/res/values/strings.xml	2026-12-28 20:29:23.926008528 +0000
-+++ b/android/app/src/main/res/values/strings.xml	2026-12-28 20:29:23.954987158 +0000
++++ b/android/app/src/main/res/values/strings.xml	2026-12-29 01:22:00.988149885 +0000
 @@ -230,6 +230,7 @@
      <string name="reset_graphics">Reset to automatic</string>
      <string name="reset_graphics_hint">Puts everything on this page back as a newly installed app has it, and the preset to Automatic.</string>
      <string name="reset_graphics_done">These settings are automatic again.</string>
-+    <string name="vrs">Variable rate shading (2x2)</string>
++    <string name="vrs">Variable rate shading</string>
      <string name="msaa">Smooth edges (multisampling)</string>
      <string name="uclamp">Scheduler frequency clamp (uClamp)</string>
      <string name="uclamp_hint">Keeps the game thread\'s CPU frequency up instead of letting the scheduler drop it when it expects idle. Helps hold a steady 30 or 60 fps. Off by default; on devices with a kernel that lacks it, the runtime ignores this and the game runs normally.</string>
 diff -ruN a/android/app/src/main/res/values-ar/strings.xml b/android/app/src/main/res/values-ar/strings.xml
 --- a/android/app/src/main/res/values-ar/strings.xml	2026-12-28 20:29:23.925248442 +0000
-+++ b/android/app/src/main/res/values-ar/strings.xml	2026-12-28 20:29:23.954259549 +0000
++++ b/android/app/src/main/res/values-ar/strings.xml	2026-12-29 01:22:00.986721791 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">إعادة الضبط إلى تلقائي</string>
      <string name="reset_graphics_hint">يعيد كل ما في هذه الصفحة إلى ما يكون عليه في تطبيق مثبّت حديثًا، ويضبط الإعداد المسبق على تلقائي.</string>
      <string name="reset_graphics_done">عادت هذه الإعدادات تلقائية من جديد.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">تنعيم الحواف (أخذ العينات المتعدد)</string>
      <string name="detail">التفاصيل البعيدة: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-de/strings.xml b/android/app/src/main/res/values-de/strings.xml
 --- a/android/app/src/main/res/values-de/strings.xml	2026-12-28 20:29:23.925299125 +0000
-+++ b/android/app/src/main/res/values-de/strings.xml	2026-12-28 20:29:23.954316629 +0000
++++ b/android/app/src/main/res/values-de/strings.xml	2026-12-29 01:22:00.986834433 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Auf automatisch zurücksetzen</string>
      <string name="reset_graphics_hint">Setzt alles auf dieser Seite auf den Stand einer frisch installierten App zurück und die Voreinstellung auf Automatisch.</string>
      <string name="reset_graphics_done">Diese Einstellungen sind wieder automatisch.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Kantenglättung (Multisampling)</string>
      <string name="detail">Details in der Ferne: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-es/strings.xml b/android/app/src/main/res/values-es/strings.xml
 --- a/android/app/src/main/res/values-es/strings.xml	2026-12-28 20:29:23.925345370 +0000
-+++ b/android/app/src/main/res/values-es/strings.xml	2026-12-28 20:29:23.954363430 +0000
++++ b/android/app/src/main/res/values-es/strings.xml	2026-12-29 01:22:00.986985830 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Volver a automático</string>
      <string name="reset_graphics_hint">Devuelve todo lo de esta página a como viene en una app recién instalada, y el preajuste a Automático.</string>
      <string name="reset_graphics_done">Estos ajustes vuelven a ser automáticos.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Suavizar bordes (multimuestreo)</string>
      <string name="detail">Detalle a distancia: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-fr/strings.xml b/android/app/src/main/res/values-fr/strings.xml
 --- a/android/app/src/main/res/values-fr/strings.xml	2026-12-28 20:29:23.925387396 +0000
-+++ b/android/app/src/main/res/values-fr/strings.xml	2026-12-28 20:29:23.954412041 +0000
++++ b/android/app/src/main/res/values-fr/strings.xml	2026-12-29 01:22:00.987098833 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Rétablir en automatique</string>
      <string name="reset_graphics_hint">Remet tous les réglages de cette page comme sur une app fraîchement installée, et le préréglage sur Automatique.</string>
      <string name="reset_graphics_done">Ces réglages sont de nouveau automatiques.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Bords lissés (multi-échantillonnage)</string>
      <string name="detail">Détails à distance : %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-in/strings.xml b/android/app/src/main/res/values-in/strings.xml
 --- a/android/app/src/main/res/values-in/strings.xml	2026-12-28 20:29:23.925493856 +0000
-+++ b/android/app/src/main/res/values-in/strings.xml	2026-12-28 20:29:23.954460135 +0000
++++ b/android/app/src/main/res/values-in/strings.xml	2026-12-29 01:22:00.987192553 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Kembalikan ke otomatis</string>
      <string name="reset_graphics_hint">Mengembalikan semua yang ada di halaman ini seperti saat aplikasi baru dipasang, dan preset ke Otomatis.</string>
      <string name="reset_graphics_done">Pengaturan ini kembali otomatis.</string>
-+    <string name="vrs">Variable rate shading / VRS (2x2)</string>
++    <string name="vrs">Variable rate shading / VRS</string>
      <string name="msaa">Tepi halus (multisampling)</string>
      <string name="uclamp">Batas frekuensi scheduler (uClamp)</string>
      <string name="uclamp_hint">Menjaga frekuensi CPU thread game tetap tinggi, bukan membiarkan scheduler menurunkannya saat mengharapkan kondisi idle. Membantu menjaga 30 atau 60 fps tetap stabil. Nonaktif bawaan; pada perangkat dengan kernel yang tidak memilikinya, runtime mengabaikan ini dan game berjalan normal.</string>
 diff -ruN a/android/app/src/main/res/values-it/strings.xml b/android/app/src/main/res/values-it/strings.xml
 --- a/android/app/src/main/res/values-it/strings.xml	2026-12-28 20:29:23.925569142 +0000
-+++ b/android/app/src/main/res/values-it/strings.xml	2026-12-28 20:29:23.954538910 +0000
++++ b/android/app/src/main/res/values-it/strings.xml	2026-12-29 01:22:00.987284664 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Ripristina automatico</string>
      <string name="reset_graphics_hint">Riporta tutto in questa pagina come in un\'app appena installata e imposta la preimpostazione su Automatico.</string>
      <string name="reset_graphics_done">Queste impostazioni sono di nuovo automatiche.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Bordi smussati (multisampling)</string>
      <string name="detail">Dettaglio a distanza: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-ja/strings.xml b/android/app/src/main/res/values-ja/strings.xml
 --- a/android/app/src/main/res/values-ja/strings.xml	2026-12-28 20:29:23.925619493 +0000
-+++ b/android/app/src/main/res/values-ja/strings.xml	2026-12-28 20:29:23.954585639 +0000
++++ b/android/app/src/main/res/values-ja/strings.xml	2026-12-29 01:22:00.987380832 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">自動に戻す</string>
      <string name="reset_graphics_hint">このページの設定をすべてインストール直後の状態に戻し、プリセットを「自動」にします。</string>
      <string name="reset_graphics_done">これらの設定を自動に戻しました。</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">エッジを滑らかに (マルチサンプリング)</string>
      <string name="detail">遠景のディテール: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-ko/strings.xml b/android/app/src/main/res/values-ko/strings.xml
 --- a/android/app/src/main/res/values-ko/strings.xml	2026-12-28 20:29:23.925670665 +0000
-+++ b/android/app/src/main/res/values-ko/strings.xml	2026-12-28 20:29:23.954636588 +0000
++++ b/android/app/src/main/res/values-ko/strings.xml	2026-12-29 01:22:00.987498620 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">자동으로 초기화</string>
      <string name="reset_graphics_hint">이 페이지의 모든 항목을 앱을 새로 설치했을 때 상태로 되돌리고, 프리셋을 자동으로 바꿔요.</string>
      <string name="reset_graphics_done">이 설정이 다시 자동으로 바뀌었어요.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">부드러운 가장자리(멀티샘플링)</string>
      <string name="detail">원거리 디테일: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-pl/strings.xml b/android/app/src/main/res/values-pl/strings.xml
 --- a/android/app/src/main/res/values-pl/strings.xml	2026-12-28 20:29:23.925740587 +0000
-+++ b/android/app/src/main/res/values-pl/strings.xml	2026-12-28 20:29:23.954686445 +0000
++++ b/android/app/src/main/res/values-pl/strings.xml	2026-12-29 01:22:00.987595850 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Przywróć automatyczne</string>
      <string name="reset_graphics_hint">Przywraca wszystko na tej stronie do stanu świeżo zainstalowanej aplikacji, a ustawienie wstępne na Automatyczny.</string>
      <string name="reset_graphics_done">Te ustawienia znów są automatyczne.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Wygładzanie krawędzi (multisampling)</string>
      <string name="detail">Szczegóły w oddali: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-pt-rBR/strings.xml b/android/app/src/main/res/values-pt-rBR/strings.xml
 --- a/android/app/src/main/res/values-pt-rBR/strings.xml	2026-12-28 20:29:23.925791010 +0000
-+++ b/android/app/src/main/res/values-pt-rBR/strings.xml	2026-12-28 20:29:23.954775049 +0000
++++ b/android/app/src/main/res/values-pt-rBR/strings.xml	2026-12-29 01:22:00.987710679 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Voltar ao automático</string>
      <string name="reset_graphics_hint">Restaura tudo nesta página como em um app recém-instalado e volta a predefinição para Automático.</string>
      <string name="reset_graphics_done">Essas configurações voltaram a ser automáticas.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Suavizar bordas (multisampling)</string>
      <string name="detail">Detalhes à distância: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-ru/strings.xml b/android/app/src/main/res/values-ru/strings.xml
 --- a/android/app/src/main/res/values-ru/strings.xml	2026-12-28 20:29:23.925840611 +0000
-+++ b/android/app/src/main/res/values-ru/strings.xml	2026-12-28 20:29:23.954828148 +0000
++++ b/android/app/src/main/res/values-ru/strings.xml	2026-12-29 01:22:00.987812324 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Сбросить на автоматические</string>
      <string name="reset_graphics_hint">Возвращает все параметры на этой странице к значениям только что установленного приложения, а пресет — на «Автоматически».</string>
      <string name="reset_graphics_done">Эти настройки снова автоматические.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Сглаживание краёв (мультисэмплинг)</string>
      <string name="detail">Детализация вдали: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-tr/strings.xml b/android/app/src/main/res/values-tr/strings.xml
 --- a/android/app/src/main/res/values-tr/strings.xml	2026-12-28 20:29:23.925895701 +0000
-+++ b/android/app/src/main/res/values-tr/strings.xml	2026-12-28 20:29:23.954884761 +0000
++++ b/android/app/src/main/res/values-tr/strings.xml	2026-12-29 01:22:00.987930222 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">Otomatiğe sıfırla</string>
      <string name="reset_graphics_hint">Bu sayfadaki her şeyi uygulama yeni kurulmuş gibi sıfırlar ve hazır ayarı Otomatik yapar.</string>
      <string name="reset_graphics_done">Bu ayarlar yeniden otomatik.</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">Yumuşak kenarlar (çoklu örnekleme)</string>
      <string name="detail">Uzaktaki ayrıntı: %1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/android/app/src/main/res/values-zh-rCN/strings.xml b/android/app/src/main/res/values-zh-rCN/strings.xml
 --- a/android/app/src/main/res/values-zh-rCN/strings.xml	2026-12-28 20:29:23.925940930 +0000
-+++ b/android/app/src/main/res/values-zh-rCN/strings.xml	2026-12-28 20:29:23.954932296 +0000
++++ b/android/app/src/main/res/values-zh-rCN/strings.xml	2026-12-29 01:22:00.988022275 +0000
 @@ -202,6 +202,7 @@
      <string name="reset_graphics">恢复为自动</string>
      <string name="reset_graphics_hint">将本页所有选项恢复为刚安装应用时的状态，并将预设设为“自动”。</string>
      <string name="reset_graphics_done">这些设置已恢复为自动。</string>
-+    <string name="vrs">VRS (2x2)</string>
++    <string name="vrs">VRS</string>
      <string name="msaa">边缘平滑（多重采样）</string>
      <string name="detail">远景细节：%1$s</string>
      <string-array name="detail_biases">
 diff -ruN a/runtime/gpu/vulkan/pipeline.cpp b/runtime/gpu/vulkan/pipeline.cpp
 --- a/runtime/gpu/vulkan/pipeline.cpp	2026-12-28 20:29:23.943529709 +0000
-+++ b/runtime/gpu/vulkan/pipeline.cpp	2026-12-28 20:29:23.972568945 +0000
++++ b/runtime/gpu/vulkan/pipeline.cpp	2026-12-29 01:22:01.048500335 +0000
 @@ -36,6 +36,7 @@
  bool     vk::pipeline::HasDynamicRendering() { return false; }
  bool     vk::pipeline::HasExtendedDynamicState() { return false; }
@@ -254,7 +281,7 @@ diff -ruN a/runtime/gpu/vulkan/pipeline.cpp b/runtime/gpu/vulkan/pipeline.cpp
 +            vkGetPhysicalDeviceFeatures2(physical, &query);
 +            g.shadingRate = shadingRate.pipelineFragmentShadingRate;
 +        }
-+        LOGI("vulkan: VRS 2x2 %s", g.shadingRate ? "on" : "asked for, but the driver cannot");
++        LOGI("vulkan: VRS %s", g.shadingRate ? "on" : "asked for, but the driver cannot");
 +    }
      g.pipelineLibraries =
 +        !g.shadingRate &&   // the rate is given to whole pipelines only
@@ -287,7 +314,7 @@ diff -ruN a/runtime/gpu/vulkan/pipeline.cpp b/runtime/gpu/vulkan/pipeline.cpp
  {
 diff -ruN a/runtime/gpu/vulkan/pipeline.h b/runtime/gpu/vulkan/pipeline.h
 --- a/runtime/gpu/vulkan/pipeline.h	2026-12-28 20:29:23.943554507 +0000
-+++ b/runtime/gpu/vulkan/pipeline.h	2026-12-28 20:29:23.972597991 +0000
++++ b/runtime/gpu/vulkan/pipeline.h	2026-12-29 01:22:01.048525959 +0000
 @@ -120,6 +120,8 @@
      bool     HasExtendedDynamicState();
      // Whether the device runs under the legacy Vulkan 1.1 fallback path (traditional VkRenderPass/VkFramebuffer).
@@ -299,8 +326,16 @@ diff -ruN a/runtime/gpu/vulkan/pipeline.h b/runtime/gpu/vulkan/pipeline.h
      // Whether a pixel shader takes one draw record for its whole subgroup
 diff -ruN a/runtime/gpu/vulkan/renderer_pipelines.cpp b/runtime/gpu/vulkan/renderer_pipelines.cpp
 --- a/runtime/gpu/vulkan/renderer_pipelines.cpp	2026-12-28 20:29:23.943800519 +0000
-+++ b/runtime/gpu/vulkan/renderer_pipelines.cpp	2026-12-28 20:29:23.972842420 +0000
-@@ -519,6 +519,20 @@
++++ b/runtime/gpu/vulkan/renderer_pipelines.cpp	2026-12-29 01:22:01.048773416 +0000
+@@ -1,5 +1,7 @@
+ // Translated shaders, the pipelines built from them, and the shader cache that
+ // rebuilds a previous run's pipelines before the title asks for them.
++#include <cstdlib>
++#include <cstring>
+ #include "renderer_state.h"
+ #include "known_pipelines.h"
+ #include "shader_build.h"
+@@ -519,6 +521,22 @@
          info.pDynamicState = &state.dynamic;
          info.layout = static_cast<VkPipelineLayout>(vk::pipeline::Layout());
  
@@ -311,7 +346,9 @@ diff -ruN a/runtime/gpu/vulkan/renderer_pipelines.cpp b/runtime/gpu/vulkan/rende
 +        if (vk::pipeline::ShadingRate() && key.colourFormat != VK_FORMAT_UNDEFINED &&
 +            key.depthFormat != VK_FORMAT_UNDEFINED)
 +        {
-+            rate.fragmentSize = { 2, 2 };
++            // "2x1": one shade for two pixels side by side; else 2x2.
++            const char* vrs = std::getenv("MW2_VRS");
++            rate.fragmentSize = { 2, vrs && std::strcmp(vrs, "2x1") == 0 ? 1u : 2u };
 +            rate.combinerOps[0] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
 +            rate.combinerOps[1] = VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR;
 +            rate.pNext = info.pNext;
