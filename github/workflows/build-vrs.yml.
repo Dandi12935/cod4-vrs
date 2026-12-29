@@ -6,7 +6,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
-      MW2_LTO: "OFF"
+      MW2_LTO: "ON"
       MW2_VERSION_NAME: "0.1.17"
       MW2_VERSION_CODE: "117"
     steps:
